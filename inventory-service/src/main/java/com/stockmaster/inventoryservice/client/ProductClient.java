@@ -20,23 +20,7 @@ public class ProductClient {
         this.restClient = builder.baseUrl(productUrl).build();
     }
 
-    public Integer getMinimumStock(Long productId) {
-
-        ProductInfo product = restClient.get()
-                .uri("/api/products/{id}", productId)
-                .retrieve()
-                .body(ProductInfo.class);
-
-        if (product == null || product.minimumStock() == null) {
-            throw new IllegalStateException(
-                    "Could not retrieve product minimum stock"
-            );
-        }
-
-        return product.minimumStock();
-    }
-
-    public void validateProduct(Long productId) {
+    public int getActiveMinimumStock(Long productId) {
 
         try {
             ProductResponse product = restClient.get()
@@ -51,6 +35,12 @@ public class ProductClient {
                 );
             }
 
+            if (product.minimumStock() == null || product.minimumStock() < 0) {
+                throw new ResponseStatusException(
+                        HttpStatus.BAD_GATEWAY, "Invalid product minimum stock"
+                );
+            }
+            return product.minimumStock();
         } catch (HttpClientErrorException.NotFound ex) {
             throw new ResponseStatusException(
                     HttpStatus.BAD_REQUEST,
@@ -63,8 +53,6 @@ public class ProductClient {
             );
         }
     }
-
-    private record ProductInfo(Integer minimumStock) {}
 
     private record ProductResponse(
             Long id,

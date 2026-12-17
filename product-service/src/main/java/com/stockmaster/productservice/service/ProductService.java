@@ -20,6 +20,8 @@ public class ProductService {
     }
 
     public Product create(Product product) {
+        product.setId(null);
+        product.setActive(true);
         if (repository.findBySkuIgnoreCase(product.getSku()).isPresent()) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT, "SKU already exists"
@@ -37,6 +39,7 @@ public class ProductService {
     @Transactional(readOnly = true)
     public Product findById(Long id) {
         return repository.findById(id)
+                .filter(Product::getActive)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND, "Product not found"
                 ));

@@ -49,7 +49,7 @@ public class InventoryService {
     @Transactional
     public Inventory stockIn(StockMovementRequest request, String performedBy) {
 
-        productClient.validateProduct(request.productId());
+        int minimumStock = productClient.getActiveMinimumStock(request.productId());
         warehouseClient.validateWarehouse(request.warehouseId());
 
         Inventory inventory = inventoryRepository
@@ -65,6 +65,12 @@ public class InventoryService {
                     return newInventory;
                 });
 
+        if (request.quantity() > Integer.MAX_VALUE - inventory.getQuantity()) {
+            throw new ResponseStatusException(
+                    HttpStatus.CONFLICT, "Stock quantity exceeds the supported limit"
+            );
+        }
+
         inventory.setQuantity(
                 inventory.getQuantity() + request.quantity()
         );
@@ -73,7 +79,7 @@ public class InventoryService {
 
         saveMovement(request, MovementType.IN, performedBy);
 
-        checkLowStock(savedInventory);
+        checkLowStock(savedInventory, minimumStock);
 
         return savedInventory;
     }
@@ -81,7 +87,7 @@ public class InventoryService {
     @Transactional
     public Inventory stockOut(StockMovementRequest request, String performedBy) {
 
-        productClient.validateProduct(request.productId());
+        int minimumStock = productClient.getActiveMinimumStock(request.productId());
         warehouseClient.validateWarehouse(request.warehouseId());
 
         Inventory inventory = inventoryRepository
@@ -111,15 +117,12 @@ public class InventoryService {
 
         saveMovement(request, MovementType.OUT, performedBy);
 
-        checkLowStock(savedInventory);
+        checkLowStock(savedInventory, minimumStock);
 
         return savedInventory;
     }
 
-    private void checkLowStock(Inventory inventory) {
-
-        Integer minimumStock =
-                productClient.getMinimumStock(inventory.getProductId());
+    private void checkLowStock(Inventory inventory, int minimumStock) {
 
         if (inventory.getQuantity() <= minimumStock) {
 

@@ -22,6 +22,8 @@ public class WarehouseService {
 
     public Warehouse create(Warehouse warehouse) {
 
+        warehouse.setId(null);
+        warehouse.setActive(true);
         if (repository.findByCodeIgnoreCase(warehouse.getCode()).isPresent()) {
             throw new ResponseStatusException(
                     HttpStatus.CONFLICT,
@@ -41,6 +43,7 @@ public class WarehouseService {
     public Warehouse findById(Long id) {
 
         return repository.findById(id)
+                .filter(Warehouse::getActive)
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "Warehouse not found"
