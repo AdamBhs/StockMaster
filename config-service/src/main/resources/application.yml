@@ -1,0 +1,43 @@
+#server:
+#  port: 8888
+#
+#spring:
+#  application:
+#    name: config-service
+#
+#  cloud:
+#    config:
+#      server:
+#        git:
+#          uri: file://${user.home}/Projects/StockMaster/stockmaster-config
+#          default-label: main
+#          clone-on-start: true
+#
+#
+#management:
+#  endpoints:
+#    web:
+#      exposure:
+#        include: health
+#  endpoint:
+#    health:
+#      probes:
+#        enabled: true
+
+
+server:
+  port: 8888
+
+spring:
+  application:
+    name: config-service
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
+  endpoint:
+    health:
+      probes:
+        enabled: true

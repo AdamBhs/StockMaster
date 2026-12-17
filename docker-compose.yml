@@ -1,0 +1,344 @@
+
+services:
+
+  # ==========================================
+  # INFRASTRUCTURE
+  # ==========================================
+
+  mysql:
+    image: mysql:8.4
+    container_name: stockmaster-mysql
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: "StockRoot123!"
+    ports:
+      - "3306:3306"
+    volumes:
+      - stockmaster_mysql_data:/var/lib/mysql
+      - ./docker/mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'mysqladmin ping -h 127.0.0.1 -uroot -p"$$MYSQL_ROOT_PASSWORD" --silent'
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  rabbitmq:
+    image: rabbitmq:4-management
+    container_name: stockmaster-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: stockmaster
+      RABBITMQ_DEFAULT_PASS: "StockRabbit123!"
+    ports:
+      - "5672:5672"
+      - "15672:15672"
+    volumes:
+      - stockmaster_rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.3
+    container_name: stockmaster-keycloak
+    restart: unless-stopped
+    command: start-dev --import-realm
+    environment:
+      KC_BOOTSTRAP_ADMIN_USERNAME: admin
+      KC_BOOTSTRAP_ADMIN_PASSWORD: "Admin123!"
+      KC_HOSTNAME: "http://keycloak.stockmaster.local:8180"
+      KC_HOSTNAME_STRICT: "false"
+      KC_HEALTH_ENABLED: "true"
+    ports:
+      - "8180:8080"
+    volumes:
+      - stockmaster_keycloak_data:/opt/keycloak/data
+      - ./docker/keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json:ro
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'bash -c "</dev/tcp/127.0.0.1/9000"'
+      interval: 10s
+      timeout: 5s
+      retries: 30
+      start_period: 60s
+
+  # ==========================================
+  # CONFIG SERVER
+  # ==========================================
+
+
+  config-service:
+    build:
+      context: ./config-service
+    image: stockmaster/config-service:1.0
+    container_name: stockmaster-config-service
+    restart: unless-stopped
+    environment:
+      SPRING_PROFILES_ACTIVE: native
+      SPRING_CLOUD_CONFIG_SERVER_NATIVE_SEARCH_LOCATIONS: "file:/config-repo"
+    ports:
+      - "8888:8888"
+    volumes:
+      - ./stockmaster-config:/config-repo:ro
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -fsS
+        - http://localhost:8888/actuator/health/readiness
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+
+
+  # ==========================================
+  # EUREKA DISCOVERY
+  # ==========================================
+
+  discovery-service:
+    build:
+      context: ./discovery-service
+    image: stockmaster/discovery-service:1.0
+    container_name: stockmaster-discovery-service
+    restart: unless-stopped
+    environment:
+      SPRING_CONFIG_IMPORT: "configserver:http://config-service:8888"
+      SPRING_PROFILES_ACTIVE: docker
+    ports:
+      - "8761:8761"
+    depends_on:
+      config-service:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -fsS
+        - http://localhost:8761/actuator/health/readiness
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 60s
+
+  # ==========================================
+  # API GATEWAY
+  # ==========================================
+
+  gateway-service:
+    build:
+      context: ./gateway-service
+    image: stockmaster/gateway-service:1.0
+    container_name: stockmaster-gateway-service
+    restart: unless-stopped
+    environment:
+      SPRING_CONFIG_IMPORT: "configserver:http://config-service:8888"
+      SPRING_PROFILES_ACTIVE: docker
+    extra_hosts:
+      - "keycloak.stockmaster.local:host-gateway"
+    ports:
+      - "8080:8080"
+    depends_on:
+      config-service:
+        condition: service_healthy
+      discovery-service:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -fsS
+        - http://localhost:8080/actuator/health/readiness
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 90s
+
+  # ==========================================
+  # PRODUCT SERVICE
+  # ==========================================
+
+  product-service:
+    build:
+      context: ./product-service
+    image: stockmaster/product-service:1.0
+    container_name: stockmaster-product-service
+    restart: unless-stopped
+    environment:
+      SPRING_CONFIG_IMPORT: "configserver:http://config-service:8888"
+      SPRING_PROFILES_ACTIVE: docker
+    extra_hosts:
+      - "keycloak.stockmaster.local:host-gateway"
+    ports:
+      - "8081:8081"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      config-service:
+        condition: service_healthy
+      discovery-service:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -fsS
+        - http://localhost:8081/actuator/health/readiness
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 90s
+
+  # ==========================================
+  # WAREHOUSE SERVICE
+  # ==========================================
+
+  warehouse-service:
+    build:
+      context: ./warehouse-service
+    image: stockmaster/warehouse-service:1.0
+    container_name: stockmaster-warehouse-service
+    restart: unless-stopped
+    environment:
+      SPRING_CONFIG_IMPORT: "configserver:http://config-service:8888"
+      SPRING_PROFILES_ACTIVE: docker
+    extra_hosts:
+      - "keycloak.stockmaster.local:host-gateway"
+    ports:
+      - "8082:8082"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      config-service:
+        condition: service_healthy
+      discovery-service:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -fsS
+        - http://localhost:8082/actuator/health/readiness
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 90s
+
+  # ==========================================
+  # INVENTORY SERVICE
+  # ==========================================
+
+  inventory-service:
+    build:
+      context: ./inventory-service
+    image: stockmaster/inventory-service:1.0
+    container_name: stockmaster-inventory-service
+    restart: unless-stopped
+    environment:
+      SPRING_CONFIG_IMPORT: "configserver:http://config-service:8888"
+      SPRING_PROFILES_ACTIVE: docker
+    extra_hosts:
+      - "keycloak.stockmaster.local:host-gateway"
+    ports:
+      - "8083:8083"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      config-service:
+        condition: service_healthy
+      discovery-service:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+      product-service:
+        condition: service_healthy
+      warehouse-service:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -fsS
+        - http://localhost:8083/actuator/health/readiness
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 90s
+
+  # ==========================================
+  # NOTIFICATION SERVICE
+  # ==========================================
+
+  notification-service:
+    build:
+      context: ./notification-service
+    image: stockmaster/notification-service:1.0
+    container_name: stockmaster-notification-service
+    restart: unless-stopped
+    environment:
+      SPRING_CONFIG_IMPORT: "configserver:http://config-service:8888"
+      SPRING_PROFILES_ACTIVE: docker
+    extra_hosts:
+      - "keycloak.stockmaster.local:host-gateway"
+    ports:
+      - "8084:8084"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+      config-service:
+        condition: service_healthy
+      discovery-service:
+        condition: service_healthy
+      keycloak:
+        condition: service_healthy
+    healthcheck:
+      test:
+        - CMD
+        - curl
+        - -fsS
+        - http://localhost:8084/actuator/health/readiness
+      interval: 10s
+      timeout: 5s
+      retries: 20
+      start_period: 90s
+
+# ==========================================
+# NETWORK
+# ==========================================
+
+networks:
+  default:
+    name: stockmaster-network
+    driver: bridge
+
+# ==========================================
+# PERSISTENT VOLUMES
+# Reuse existing volumes; do not recreate them.
+# ==========================================
+
+volumes:
+  stockmaster_mysql_data:
+    external: true
+
+  stockmaster_rabbitmq_data:
+    external: true
+
+  stockmaster_keycloak_data:
+    external: true
